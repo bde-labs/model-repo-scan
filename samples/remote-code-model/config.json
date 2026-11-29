@@ -1,0 +1,8 @@
+{
+  "model_type": "demo",
+  "auto_map": {
+    "AutoConfig": "configuration_demo.DemoConfig",
+    "AutoModel": "modeling_demo.DemoModel",
+    "AutoTokenizer": [null, "example-org/other-repo--tokenization_demo.DemoTokenizer"]
+  }
+}
