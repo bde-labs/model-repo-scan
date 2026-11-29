@@ -1,0 +1,1 @@
+Synthetic folder for the model-repo-scan samples. The three pickle files are never loaded.
