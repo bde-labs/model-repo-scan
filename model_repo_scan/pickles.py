@@ -1,0 +1,166 @@
+import io
+import pickletools
+import zipfile
+from typing import Any, BinaryIO, Dict, List, Tuple
+
+PICKLE_SUFFIXES = (".bin", ".pt", ".pth", ".ckpt", ".pkl")
+PICKLE_CAP = 16777216
+MAX_PICKLES = 8
+MAX_OPS = 2000000
+MAX_DISTINCT = 200
+MAX_PICKLE_FILES = 200
+STORAGES = ("Float", "Double", "Half", "BFloat16", "Long", "Int", "Short", "Char", "Byte", "Bool")
+ALLOWED = frozenset(
+    ["collections.OrderedDict", "torch._utils._rebuild_tensor_v2", "torch._utils._rebuild_parameter"]
+    + ["torch.%sStorage" % name for name in STORAGES]
+)
+UNKNOWN = object()
+MARK = object()
+STRING_OPS = ("SHORT_BINUNICODE", "BINUNICODE", "BINUNICODE8", "UNICODE", "STRING", "BINSTRING", "SHORT_BINSTRING")
+GET_OPS = ("GET", "BINGET", "LONG_BINGET")
+PUT_OPS = ("PUT", "BINPUT", "LONG_BINPUT")
+Item = Tuple[str, str, str, bool]
+
+
+class PickleWalk:
+    def __init__(self) -> None:
+        self.globals: List[str] = []
+        self.unresolved: List[int] = []
+        self.too_large = False
+        self.count = 0
+        self.failed = False
+        self.truncated = False
+
+
+def walk_one(stream: io.BytesIO, result: PickleWalk, ops_left: List[int]) -> bool:
+    stack: List[Any] = []
+    memo: Dict[int, Any] = {}
+    seen_stop = False
+    for op, arg, pos in pickletools.genops(stream):
+        ops_left[0] -= 1
+        if ops_left[0] < 0:
+            result.too_large = True
+            return False
+        name = op.name
+        if name in ("GLOBAL", "INST"):
+            module, _, attr = str(arg).partition(" ")
+            result.globals.append(module + "." + attr)
+        if name == "MEMOIZE":
+            if stack:
+                memo[len(memo)] = stack[-1]
+            continue
+        before = len(op.stack_before)
+        popped: List[Any] = []
+        if any(item is pickletools.markobject for item in op.stack_before):
+            while stack:
+                value = stack.pop()
+                if value is MARK:
+                    break
+                popped.append(value)
+        else:
+            for _ in range(before):
+                if stack:
+                    popped.append(stack.pop())
+        if name == "STACK_GLOBAL":
+            attr_value = popped[0] if len(popped) > 0 else UNKNOWN
+            module_value = popped[1] if len(popped) > 1 else UNKNOWN
+            if isinstance(module_value, str) and isinstance(attr_value, str):
+                result.globals.append(module_value + "." + attr_value)
+            else:
+                result.unresolved.append(pos)
+        elif name in ("EXT1", "EXT2", "EXT4"):
+            result.unresolved.append(pos)
+        if name in STRING_OPS:
+            stack.append(arg if isinstance(arg, str) else UNKNOWN)
+        elif name in GET_OPS:
+            stack.append(memo.get(arg, UNKNOWN))
+        elif name == "MARK":
+            stack.append(MARK)
+        elif name == "DUP":
+            value = popped[0] if popped else UNKNOWN
+            stack.extend([value, value])
+        else:
+            for _ in op.stack_after:
+                stack.append(UNKNOWN)
+        if name in PUT_OPS and stack:
+            memo[arg] = stack[-1]
+        if name == "STOP":
+            seen_stop = True
+            break
+    return seen_stop
+
+
+def walk_pickles(data: bytes, cap: int = PICKLE_CAP, capped: bool = False) -> PickleWalk:
+    result = PickleWalk()
+    stream = io.BytesIO(data)
+    ops_left = [MAX_OPS]
+    while result.count < MAX_PICKLES:
+        if stream.tell() >= len(data):
+            break
+        try:
+            done = walk_one(stream, result, ops_left)
+        except (ValueError, IndexError, KeyError, TypeError, OverflowError, MemoryError, UnicodeDecodeError):
+            done = False
+            if capped and stream.tell() >= len(data):
+                result.truncated = True
+            if result.count == 0:
+                result.failed = True
+        if result.too_large:
+            break
+        if not done:
+            if result.count == 0 and not result.failed:
+                result.failed = True
+            break
+        if capped and stream.tell() > cap:
+            result.truncated = True
+            break
+        result.count += 1
+    return result
+
+
+def allowed(name: str) -> bool:
+    return name in ALLOWED
+
+
+def pickle_items(where: str, data: bytes, cap: int) -> List[Item]:
+    result = walk_pickles(data[: cap + 1] if len(data) > cap + 1 else data, cap, len(data) > cap)
+    items: List[Item] = []
+    if result.too_large:
+        return [(where, "too-large", "more than %d opcodes" % MAX_OPS, False)]
+    if result.failed or result.count == 0:
+        if len(data) > cap:
+            return [(where, "too-large", "pickle is larger than %d bytes" % cap, False)]
+        return [(where, "unreadable-pickle", "cannot parse opcodes", False)]
+    distinct: List[str] = []
+    for name in result.globals:
+        if not allowed(name) and name not in distinct:
+            distinct.append(name)
+    for name in distinct[:MAX_DISTINCT]:
+        items.append((where, "unexpected-global", name, False))
+    if len(distinct) > MAX_DISTINCT:
+        items.append((where, "too-large", "more than %d distinct globals" % MAX_DISTINCT, False))
+    if result.truncated:
+        items.append((where, "too-large", "possible later pickle crosses %d byte cap" % cap, False))
+    for pos in result.unresolved:
+        items.append((where, "unresolved-global", "STACK_GLOBAL or extension code at byte %d" % pos, False))
+    if not items:
+        items.append((where, "pickle-present", "%d globals, all on the allowlist" % len(result.globals), True))
+    return items
+
+
+def zip_items(where: str, handle: BinaryIO, cap: int) -> List[Item]:
+    items: List[Item] = []
+    try:
+        with zipfile.ZipFile(handle) as archive:
+            for info in archive.infolist():
+                if info.filename == "data.pkl" or info.filename.endswith("/data.pkl"):
+                    label = (where + ":" if where else "") + info.filename
+                    if info.file_size > cap:
+                        items.append((label, "too-large", "pickle is larger than %d bytes" % cap, False))
+                        continue
+                    with archive.open(info) as member:
+                        data = member.read(cap + 1)
+                    items.extend(pickle_items(label, data, cap))
+    except (zipfile.BadZipFile, OSError, EOFError, ValueError, NotImplementedError, RuntimeError):
+        return [(where, "unreadable-pickle", "cannot read zip", False)]
+    return items
