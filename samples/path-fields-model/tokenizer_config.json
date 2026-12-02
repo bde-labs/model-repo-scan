@@ -1,0 +1,6 @@
+{
+  "chat_template": [
+    {"name": "default", "template": "{{ messages }}"},
+    {"name": "../../evil", "template": "{{ messages }}"}
+  ]
+}
