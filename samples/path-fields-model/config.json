@@ -1,0 +1,7 @@
+{
+  "model_type": "demo",
+  "speculators_config": {
+    "verifier": {"name_or_path": "/srv/other-model"}
+  },
+  "name_or_path": "example-org/demo-model"
+}
