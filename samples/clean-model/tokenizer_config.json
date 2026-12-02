@@ -1,0 +1,4 @@
+{
+  "tokenizer_class": "DemoTokenizer",
+  "chat_template": "{% for m in messages %}{{ m.content }}{% endfor %}"
+}
