@@ -1,0 +1,5 @@
+{
+  "model_type": "demo",
+  "hidden_size": 8,
+  "name_or_path": "example-org/demo-model"
+}
