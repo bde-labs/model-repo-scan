@@ -49,7 +49,7 @@ from model_repo_scan import cli
 raise SystemExit(cli.main([sys.argv[1]], sys.stdout, sys.stderr))
 """
         with tempfile.TemporaryDirectory() as directory:
-            result = subprocess.run([sys.executable, '-c', program, directory],
+            result = subprocess.run([sys.executable, '-B', '-c', program, directory],
                                     capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('summary: 0 findings, 0 info', result.stdout)
