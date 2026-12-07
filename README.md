@@ -1,5 +1,45 @@
 # model-repo-scan
 
+See where a downloaded model folder or archive tells software to run code, unpickle objects, or touch files outside the folder.
+
+[![Checks](https://github.com/bde-labs/model-repo-scan/actions/workflows/checks.yml/badge.svg)](https://github.com/bde-labs/model-repo-scan/actions/workflows/checks.yml) ![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue) ![Zero Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen) ![MIT License](https://img.shields.io/badge/license-MIT-green)
+
+## Quickstart
+
+```sh
+# Run once without installing
+uvx --from git+https://github.com/bde-labs/model-repo-scan model-repo-scan path/to/model
+
+# Or install the command
+pipx install git+https://github.com/bde-labs/model-repo-scan
+
+# Or run from a clone
+git clone https://github.com/bde-labs/model-repo-scan.git && cd model-repo-scan
+python3 -B -m model_repo_scan.cli samples/clean-model
+bash check    # unit tests plus the sample runs
+```
+
+A clean sample (exit 0):
+
+```console
+$ python3 -B -m model_repo_scan.cli samples/clean-model
+source: folder
+summary: 0 findings, 0 info
+```
+
+A sample with findings (exit 1):
+
+```console
+$ python3 -B -m model_repo_scan.cli samples/remote-code-model
+source: folder
+config.json: remote-code: auto_map.AutoConfig value configuration_demo.DemoConfig
+config.json: module-missing: auto_map.AutoConfig module file configuration_demo.py not in folder
+config.json: remote-code: auto_map.AutoModel value modeling_demo.DemoModel
+...
+```
+
+## Details
+
 An offline, read-only scanner for a downloaded model folder or a tar, tar.gz, or zip archive. A clean result does not mean a model is safe. This tool lists places where files tell software to run code, write files, or read files outside the folder, and nothing more. It does not import or run input code, extract archives, or go online.
 
 From this directory, run:
@@ -31,3 +71,7 @@ The pickle cap is 16 MiB read from a raw pickle file. A larger file is still wal
 Samples are synthetic, with made-up names. Placeholder `.py` files contain only a comment and are never run. Tests build archives in memory. The tool was written from the Goal's plain statement of the rules, with no code copied from Transformers, vLLM, Keras, ONNX, PyTorch, or picklescan.
 
 Sources: Transformers [GHSA-xrqw-3rrv-vx5w](https://github.com/advisories/GHSA-xrqw-3rrv-vx5w) and [GHSA-x9r9-c232-4q39](https://github.com/advisories/GHSA-x9r9-c232-4q39); vLLM [GHSA-h3rc-6mm3-gc2m](https://github.com/advisories/GHSA-h3rc-6mm3-gc2m) and [GHSA-qrj2-j723-m6w8](https://github.com/advisories/GHSA-qrj2-j723-m6w8); Keras [GHSA-hqp4-2352-xf5r](https://github.com/advisories/GHSA-hqp4-2352-xf5r) and [GHSA-58hv-7753-xmfq](https://github.com/advisories/GHSA-58hv-7753-xmfq); PyTorch [GHSA-v32g-mr63-3j83](https://github.com/advisories/GHSA-v32g-mr63-3j83).
+
+## Contributing
+
+Bug reports and false-positive or false-negative cases are welcome. Open an issue at https://github.com/bde-labs/model-repo-scan/issues. For questions and ideas, use https://github.com/bde-labs/model-repo-scan/discussions. Please use synthetic samples only.
